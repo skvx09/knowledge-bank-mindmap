@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Knowledge Bank Mindmap</title>
+<style>
+  :root{
+    --bg:#0b0d10; --panel:#12161d; --panel2:#171c24; --ink:#f3f0e8; --muted:#9aa3b2;
+    --line:#3a4354; --accent:#d8b36a; --blue:#7db4ff; --green:#8ad6a4; --rose:#e698b0;
+    --shadow: 0 20px 60px rgba(0,0,0,.35);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%; margin:0; background:radial-gradient(circle at 20% 10%, #1d2430 0, transparent 28%), var(--bg); color:var(--ink); font-family:Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow:hidden;}
+  header{position:fixed; top:18px; left:22px; right:22px; z-index:5; display:flex; align-items:center; justify-content:space-between; gap:14px; pointer-events:none}
+  .title{pointer-events:auto; background:rgba(18,22,29,.78); backdrop-filter:blur(14px); border:1px solid rgba(255,255,255,.08); border-radius:18px; padding:14px 16px; box-shadow:var(--shadow)}
+  h1{font-size:18px; line-height:1; margin:0 0 6px; letter-spacing:-.02em}
+  .meta{font-size:12px; color:var(--muted)}
+  .controls{pointer-events:auto; display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end}
+  button, .button{border:1px solid rgba(255,255,255,.1); background:rgba(18,22,29,.8); color:var(--ink); border-radius:999px; padding:10px 12px; font-size:12px; cursor:pointer; text-decoration:none; backdrop-filter:blur(14px)}
+  button:hover,.button:hover{border-color:rgba(216,179,106,.65); color:#ffe2a0}
+  #viewport{width:100vw; height:100vh; cursor:grab; touch-action:none}
+  #viewport:active{cursor:grabbing}
+  svg{width:100%; height:100%; display:block}
+  .link{fill:none; stroke:var(--line); stroke-width:1.4; opacity:.9}
+  .node-card{filter: drop-shadow(0 14px 24px rgba(0,0,0,.32)); cursor:pointer}
+  .node rect{stroke:rgba(255,255,255,.11); stroke-width:1; rx:14; ry:14}
+  .root rect{fill:#211c13; stroke:rgba(216,179,106,.5)}
+  .discipline rect{fill:#121923}
+  .leaf rect{fill:#16181f}
+  .empty rect{fill:#101318; opacity:.78}
+  .node text{dominant-baseline:middle; fill:var(--ink); pointer-events:none}
+  .node .label{font-weight:700; font-size:13px; letter-spacing:-.01em}
+  .node .sub{font-size:10.5px; fill:var(--muted); font-weight:500}
+  .root .label{font-size:16px; fill:#ffe1a0}
+  .discipline .label{fill:#d7e9ff}
+  .leaf .label{fill:#f4eee3}
+  .empty .label{fill:#7f8897}
+  .chev{fill:var(--accent); font-size:13px; font-weight:900}
+  .hint{position:fixed; bottom:18px; left:50%; transform:translateX(-50%); z-index:4; color:var(--muted); font-size:12px; background:rgba(18,22,29,.72); border:1px solid rgba(255,255,255,.07); border-radius:999px; padding:9px 13px; backdrop-filter:blur(14px)}
+  .side{position:fixed; right:18px; bottom:18px; width:min(360px, calc(100vw - 36px)); max-height:45vh; overflow:auto; background:rgba(18,22,29,.86); border:1px solid rgba(255,255,255,.08); border-radius:18px; box-shadow:var(--shadow); padding:14px; backdrop-filter:blur(16px); display:none; z-index:6}
+  .side.visible{display:block}
+  .side h2{font-size:15px; margin:0 0 6px}
+  .side p{font-size:12px; color:var(--muted); line-height:1.5; margin:0 0 10px}
+  .side a{color:#ffe1a0; font-size:12px}
+  .pill{display:inline-flex; align-items:center; border:1px solid rgba(255,255,255,.08); border-radius:999px; padding:4px 8px; color:var(--muted); font-size:11px; margin-top:5px}
+  @media (max-width: 680px){ header{align-items:flex-start; flex-direction:column}.controls{justify-content:flex-start}.hint{display:none}.title{max-width:calc(100vw - 44px)} }
+</style>
+</head>
+<body>
+<header>
+  <div class="title">
+    <h1>Knowledge Bank Mindmap</h1>
+    <div class="meta" id="meta">Interactive academic map generated from Notion</div>
+  </div>
+  <div class="controls">
+    <button id="expandAll">Expand all</button>
+    <button id="collapseAll">Collapse disciplines</button>
+    <button id="fit">Fit view</button>
+    <a class="button" id="openRoot" target="_blank" rel="noreferrer">Open Notion</a>
+  </div>
+</header>
+<div id="viewport"><svg id="svg"></svg></div>
+<div class="hint">Drag to pan · scroll to zoom · click nodes to expand/open details</div>
+<aside class="side" id="side"></aside>
+<script>
+const embeddedData = null;
+let tree, nodes=[], links=[], collapsed = new Set();
+let scale = 1, tx = 0, ty = 0, dragging=false, last=[0,0];
+const svg = document.getElementById('svg');
+const side = document.getElementById('side');
+const viewport = document.getElementById('viewport');
+
+async function loadData(){
+  if(embeddedData) return embeddedData;
+  try { return await fetch('./data.json', {cache:'no-store'}).then(r=>r.json()); }
+  catch(e){ return {name:'Knowledge Bank', children:[]}; }
+}
+function walk(n, fn, depth=0, parent=null){ fn(n, depth, parent); (n.children||[]).forEach(c=>walk(c,fn,depth+1,n)); }
+function visibleChildren(n){ return collapsed.has(n.id) ? [] : (n.children||[]); }
+function assignIds(n, path='0'){ n.id=path; (n.children||[]).forEach((c,i)=>assignIds(c, path+'.'+i)); }
+function layout(root){
+  nodes=[]; links=[]; let y=0;
+  function rec(n, depth){
+    const kids=visibleChildren(n);
+    if(!kids.length){ n.x=depth*330; n.y=y*90; y++; }
+    else { kids.forEach(k=>{ links.push([n,k]); rec(k, depth+1); }); n.x=depth*330; n.y=(kids[0].y + kids[kids.length-1].y)/2; }
+    nodes.push(n);
+  }
+  rec(root,0);
+}
+function nodeSize(n){
+  if(n.id==='0') return [230,62];
+  if((n.children||[]).length) return [260,58];
+  return [310,54];
+}
+function short(s, max){ return s.length>max ? s.slice(0,max-1)+'…' : s; }
+function render(){
+  layout(tree);
+  const w=svg.clientWidth, h=svg.clientHeight;
+  const g = `<g transform="translate(${tx},${ty}) scale(${scale})">` +
+    links.map(([a,b])=>{
+      const [aw,ah]=nodeSize(a), [bw,bh]=nodeSize(b);
+      const x1=a.x+aw, y1=a.y+ah/2, x2=b.x, y2=b.y+bh/2;
+      const mx=(x1+x2)/2;
+      return `<path class="link" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}"/>`;
+    }).join('') +
+    nodes.map(n=>{
+      const [nw,nh]=nodeSize(n); const cls=n.id==='0'?'root':((n.children||[]).length?'discipline':'leaf');
+      const empty=((n.children||[]).length===0 && n.id.split('.').length===2) ? ' empty' : '';
+      const childCount=(n.children||[]).length; const isCollapsed=collapsed.has(n.id);
+      const sub=n.id==='0' ? `${tree.children?.length||0} disciplines` : (childCount?`${childCount} linked node${childCount===1?'':'s'}`:'content page');
+      return `<g class="node ${cls}${empty}" data-id="${n.id}" transform="translate(${n.x},${n.y})">
+        <rect class="node-card" width="${nw}" height="${nh}"></rect>
+        ${childCount?`<text class="chev" x="14" y="${nh/2}">${isCollapsed?'▸':'▾'}</text>`:''}
+        <text class="label" x="${childCount?34:16}" y="${nh/2-8}">${escapeHtml(short(n.name, cls==='leaf'?34:28))}</text>
+        <text class="sub" x="${childCount?34:16}" y="${nh/2+12}">${escapeHtml(sub)}</text>
+      </g>`;
+    }).join('') + '</g>';
+  svg.innerHTML=g;
+  svg.querySelectorAll('.node').forEach(el=>el.addEventListener('click', e=>{ e.stopPropagation(); onNode(el.dataset.id); }));
+}
+function escapeHtml(s){ return String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function findById(id){ let found; walk(tree,n=>{ if(n.id===id) found=n; }); return found; }
+function onNode(id){
+  const n=findById(id); if(!n) return;
+  if((n.children||[]).length){ collapsed.has(id)?collapsed.delete(id):collapsed.add(id); render(); }
+  side.classList.add('visible');
+  side.innerHTML=`<h2>${escapeHtml(n.name)}</h2><p>${(n.children||[]).length?`Contains ${n.children.length} node${n.children.length===1?'':'s'}. Click again to expand/collapse.`:'Content-specific knowledge page.'}</p>${n.url?`<a href="${n.url}" target="_blank" rel="noreferrer">Open this page in Notion →</a>`:''}<br><span class="pill">${id==='0'?'Root':(n.children?.length?'Discipline':'Reel / content node')}</span>`;
+}
+function fitView(){
+  layout(tree); if(!nodes.length) return;
+  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+  nodes.forEach(n=>{ const [w,h]=nodeSize(n); minX=Math.min(minX,n.x); minY=Math.min(minY,n.y); maxX=Math.max(maxX,n.x+w); maxY=Math.max(maxY,n.y+h); });
+  const pad=120, vw=svg.clientWidth, vh=svg.clientHeight;
+  scale=Math.min((vw-pad)/(maxX-minX), (vh-pad)/(maxY-minY), 1.15);
+  tx=(vw-(maxX-minX)*scale)/2 - minX*scale; ty=(vh-(maxY-minY)*scale)/2 - minY*scale;
+  render();
+}
+viewport.addEventListener('pointerdown',e=>{dragging=true; last=[e.clientX,e.clientY]; viewport.setPointerCapture(e.pointerId);});
+viewport.addEventListener('pointermove',e=>{if(!dragging)return; tx+=e.clientX-last[0]; ty+=e.clientY-last[1]; last=[e.clientX,e.clientY]; render();});
+viewport.addEventListener('pointerup',()=>dragging=false);
+viewport.addEventListener('wheel',e=>{e.preventDefault(); const old=scale; const factor=e.deltaY>0?.9:1.1; scale=Math.max(.25, Math.min(2.2, scale*factor)); tx=e.clientX-(e.clientX-tx)*(scale/old); ty=e.clientY-(e.clientY-ty)*(scale/old); render();},{passive:false});
+document.getElementById('expandAll').onclick=()=>{collapsed.clear(); fitView();};
+document.getElementById('collapseAll').onclick=()=>{collapsed.clear(); (tree.children||[]).forEach(n=>collapsed.add(n.id)); fitView();};
+document.getElementById('fit').onclick=fitView;
+(async()=>{ tree=await loadData(); assignIds(tree); document.getElementById('openRoot').href=tree.url||'#'; const total=[]; walk(tree,n=>total.push(n)); document.getElementById('meta').textContent=`${tree.children?.length||0} disciplines · ${total.length-1} total nodes · synced from Notion`; fitView(); })();
+</script>
+</body>
+</html>
